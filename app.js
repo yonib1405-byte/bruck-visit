@@ -1,7 +1,7 @@
 /* Bruck · ביקור בנכס — offline-first visit app.
    Data lives in IndexedDB on the tablet; "סנכרון" sends it through the Google Apps Script bridge to the case folder in Drive. */
 'use strict';
-const VERSION='1.4.4';
+const VERSION='1.4.5';
 
 /* ---------------- form schema (from the paper visit form) ---------------- */
 const SECTIONS=[
@@ -136,7 +136,7 @@ function touch(){if(!cur)return;cur.updated=new Date().toISOString();cur.dirtyAf
 /* ---------------- home ---------------- */
 async function home(){cur=null;$('#title').textContent='ביקור בנכס';$('#backBtn').classList.add('hidden');
   cases=await kvGet('cases')||[];const visits=await visitAll();const byId=Object.fromEntries(visits.map(v=>[v.id,v]));
-  const upcoming=cases.filter(c=>!byId[c.id]).sort((a,b)=>(a.visitDate||'9')<(b.visitDate||'9')?-1:1);
+  visits.forEach(v=>{if(v.caseId)byId[v.caseId]=v});const upcoming=cases.filter(c=>!byId[c.id]).sort((a,b)=>(a.visitDate||'9')<(b.visitDate||'9')?-1:1);
   const vs=visits.sort((a,b)=>b.updated.localeCompare(a.updated));
   const lastSync=await kvGet('casesAt');
   $('#main').innerHTML=`
@@ -164,8 +164,36 @@ async function refreshCases(){try{toast('מעדכן מהמשרד…');const j=aw
 }catch(e){toast(errText(e),6000)}home()}
 function errText(e){const m=e&&e.message;return m==='key'?'המפתח שגוי. בדקו את ההגדרות.':m==='dev'?'כתובת הגשר מסתיימת ב-/dev (כתובת בדיקה). צריך את הכתובת שמסתיימת ב-/exec מ-Deploy ← Manage deployments.':m==='notjson'?'הגשר לא החזיר נתונים. בדקו שהגשר פרוס כ-Web app עם גישה ל-Anyone ושהכתובת מסתיימת ב-/exec.':m==='nobridge'?'החיבור לדרייב עוד לא הוגדר.':'העדכון נכשל. בדקו את החיבור לאינטרנט.'}
 
+/* ---------------- linking a visit to a case ---------------- */
+let linkOpen=false;
+function linkCardHtml(){
+  const linked=!!(cur.caseId||cur.folderId);
+  if(linked&&!linkOpen)return `<div class="card"><div class="row" style="justify-content:space-between"><div><b>משויך לתיק ${esc(cur.caseNo||'')}</b><div class="hint">${esc(cur.title)}</div></div><button class="btn" type="button" data-act="linkopen">שיוך לתיק אחר</button></div></div>`;
+  if(!linkOpen)return `<div class="card" style="border-color:var(--gold)"><div class="row" style="justify-content:space-between"><div><b>הביקור לא משויך לתיק</b><div class="hint">כדי להעלות לדרייב צריך לשייך את הביקור לתיק שנפתח במשרד.</div></div><button class="btn primary" type="button" data-act="linkopen">שיוך לתיק</button></div></div>`;
+  const taken=new Set();
+  return `<div class="card" style="border-color:var(--gold)"><div class="row" style="justify-content:space-between"><h2 style="margin:0">בחירת התיק</h2>
+     <span class="row" style="gap:8px"><button class="btn dark" type="button" data-act="linkrefresh" ${navigator.onLine&&cfg.bridge?'':'disabled'}>עדכון מהמשרד</button><button class="btn" type="button" data-act="linkclose">ביטול</button></span></div>
+   <div class="hint" style="margin-top:4px">תיק שנפתח עכשיו במשרד מופיע אחרי "עדכון מהמשרד". אם הוא חסר, לוחצים במערכת התיקים על "לטאבלט" ואז שוב "עדכון מהמשרד".</div>
+   <div class="list" style="margin-top:12px">${cases.map(c=>`<button class="case" type="button" data-linkto="${esc(c.id)}"><span class="no">${esc(c.caseNo||'—')}</span><span class="main"><b>${esc([c.address,c.city].filter(Boolean).join(', ')||'ללא כתובת')}</b><span class="hint">${esc(c.client||'')}${c.driveFolderId?'':' · אין עדיין תיקייה בדרייב'}</span></span><span class="st">שיוך</span></button>`).join('')||'<div class="hint">אין תיקים ברשימה. לוחצים "עדכון מהמשרד".</div>'}</div></div>`}
+async function linkTo(caseId){const c=cases.find(x=>x.id===caseId);if(!c)return;
+  const oldNo=cur.caseNo||'ביקור';
+  cur.caseId=c.id;cur.caseNo=c.caseNo||'';cur.folderId=c.driveFolderId||'';
+  if(!cur.head.address&&c.address)cur.head.address=c.address;if(!cur.head.city&&c.city)cur.head.city=c.city;if(!cur.head.aptNo&&c.apt)cur.head.aptNo=c.apt;
+  cur.title=[cur.head.address,cur.head.city].filter(Boolean).join(', ')||cur.title;
+  // photos not yet uploaded take the case number in their name
+  cur.photos.forEach(ph=>{if(!ph.up&&cur.caseNo&&ph.name.startsWith(oldNo+'_'))ph.name=cur.caseNo+ph.name.slice(oldNo.length)});
+  if(cur.synced){cur.synced=false;cur.photos.forEach(ph=>ph.up=false)} // moved to another case: upload everything again
+  linkOpen=false;touch();await visitPut(cur);renderVisit();
+  toast(c.driveFolderId?`הביקור שויך לתיק ${c.caseNo}`:`הביקור שויך לתיק ${c.caseNo}. לתיק עוד אין תיקייה בדרייב: פותחים אותה במשרד ואז "עדכון מהמשרד".`,4000)}
+async function linkRefresh(){try{toast('מעדכן מהמשרד…');const j=await bridgeGet({action:'cases'});const fresh=j.cases||[];
+  const old=await kvGet('cases')||[];const oldBy=Object.fromEntries(old.map(c=>[c.id,c]));fresh.forEach(c=>{if(oldBy[c.id]?.plans)c.plans=oldBy[c.id].plans});
+  cases=fresh;await kvSet('cases',cases);await kvSet('casesAt',Date.now());
+  // a linked case that now has a folder: pick it up
+  const mine=cur&&cur.caseId&&cases.find(c=>c.id===cur.caseId);if(mine&&mine.driveFolderId&&!cur.folderId){cur.folderId=mine.driveFolderId;await visitPut(cur)}
+  toast(`התקבלו ${cases.length} תיקים`)}catch(e){toast(errText(e),6000)}if(cur)renderVisit()}
+
 /* ---------------- visit editor ---------------- */
-async function openVisit(id){cur=await visitGet(id);if(!cur)return home();tab='head';renderVisit()}
+async function openVisit(id){linkOpen=false;cur=await visitGet(id);if(!cur)return home();tab='head';renderVisit()}
 async function startVisit(caseId){const c=cases.find(x=>x.id===caseId);const ex=await visitGet(caseId);cur=ex||newVisit(c);if(!ex)await visitPut(cur);tab='head';renderVisit()}
 const isMulti=g=>!!g.m||!!(g.mIf&&(cur.sel[g.mIf.k]||[]).some(x=>g.mIf.v.includes(x)));
 function chipGroup(g0){const g={...g0,m:isMulti(g0)};const vals=cur.sel[g.k]||[];const notes=cur.notes[g.k]||{};
@@ -179,6 +207,7 @@ function numField(x){const v=cur.nums[x.k]??'';return `<label class="grp" style=
 function renderVisit(){$('#backBtn').classList.remove('hidden');$('#title').textContent=(cur.caseNo?cur.caseNo+' · ':'')+cur.title;
   const sec=SECTIONS.find(s=>s.id===tab);let body='';
   if(sec.head){body=`<div class="card"><h2>פרטי הביקור</h2><div class="fields">${HEAD_FIELDS.map(f=>`<label>${esc(f.l)}<input class="t" data-head="${f.k}" type="${f.type||'text'}" value="${esc(cur.head[f.k]||'')}"></label>`).join('')}</div></div>
+    ${linkCardHtml()}
     <div class="card"><div class="row"><button class="btn danger" type="button" data-act="delvisit">מחיקת הביקור מהטאבלט</button><span class="hint">לא משפיע על מה שכבר הועלה לדרייב.</span></div></div>`}
   else if(sec.id==='photos'){body=photosHtml()}
   else if(sec.id==='plan'){body=planHtml()}
@@ -495,6 +524,8 @@ function visitData(v){const out={layout:v.layout||null,caseNo:v.caseNo,caseId:v.
   labels:Object.fromEntries(SECTIONS.flatMap(s=>(s.groups||[]).map(g=>[g.k,g.l]))),photos:v.photos.map(p=>p.name),plans:plansOf(v).map(p=>p.label||''),app:VERSION,updated:v.updated};return out}
 async function withRetry(fn,tries=3){let last;for(let i=0;i<tries;i++){try{return await fn()}catch(e){last=e;if(['key','nofolder','dev','notjson','action'].includes(e.message))throw e;await new Promise(r=>setTimeout(r,1500*(i+1)))}}throw last}
 async function syncVisit(){if(!navigator.onLine){toast('אין חיבור לאינטרנט. הכול שמור בטאבלט, אפשר להעלות כשיהיה WiFi.');return}
+  if(!cur.folderId&&cur.caseId){cases=await kvGet('cases')||cases;const c=cases.find(x=>x.id===cur.caseId);if(c&&c.driveFolderId){cur.folderId=c.driveFolderId;await visitPut(cur)}}
+  if(!cur.folderId&&!cur.caseNo){tab='head';linkOpen=true;renderVisit();scrollTo(0,0);toast('קודם משייכים את הביקור לתיק, ואז מעלים.',3500);return}
   if(!cfg.bridge){toast('החיבור לדרייב עוד לא הוגדר (במסך הראשי ← הגדרות)');return}
   const btn=document.querySelector('[data-act="sync"]');const set=t=>{if(btn){btn.textContent=t;btn.disabled=true}};
   let wake=null;try{wake=await navigator.wakeLock?.request('screen')}catch(_){} // keep the tablet awake while uploading
@@ -517,7 +548,7 @@ async function syncVisit(){if(!navigator.onLine){toast('אין חיבור לאי
     set('מעלה טופס…');const pages=[];for(const p of plansOf(cur)){const url=await planJpegDataUrl(p);if(url)pages.push({label:p.label,url})}
     const r=await withRetry(()=>bridgePost({action:'visit',folderId:cur.folderId,caseNo:cur.caseNo,pdfName:'דף ביקור - '+([cur.head.address,cur.head.city].map(x=>(x||'').trim()).filter(Boolean).join(' ')||cur.caseNo||'נכס').replace(/[\\/:*?<>|]/g,' ').replace(/"/g,'״'),json:JSON.stringify(visitData(cur)),html:reportHtml(cur,pages)}),2);if(r.folderId&&!cur.folderId)cur.folderId=r.folderId;
     cur.synced=new Date().toISOString();cur.dirtyAfterSync=false;await visitPut(cur);toast('הביקור הועלה לתיקיית התיק בדרייב ✓',3500)}
-  catch(e){toast(['dev','notjson'].includes(e.message)?errText(e):e.message==='key'?'המפתח שגוי. בדקו את ההגדרות.':e.message==='nofolder'?'לא נמצאה תיקיית התיק בדרייב. בדקו את מספר התיק.':'ההעלאה נעצרה. מה שהועלה נשמר, ואפשר ללחוץ שוב כדי להמשיך.',4500);await visitPut(cur)}
+  catch(e){toast(['dev','notjson'].includes(e.message)?errText(e):e.message==='key'?'המפתח שגוי. בדקו את ההגדרות.':e.message==='nofolder'?'לא נמצאה תיקיית התיק בדרייב. פותחים את התיקייה במערכת התיקים, לוחצים בטאבלט "עדכון מהמשרד" ומעלים שוב.':'ההעלאה נעצרה. מה שהועלה נשמר, ואפשר ללחוץ שוב כדי להמשיך.',4500);await visitPut(cur)}
   finally{try{wake&&wake.release()}catch(_){}}
   renderVisit();if(tab==='photos')fillThumbs();if(tab==='plan')fillPlanThumb()}
 
@@ -528,6 +559,10 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   if(b.dataset.start)return startVisit(b.dataset.start);
   const a=b.dataset.act;
   if(a==='refresh')return refreshCases();
+  if(a==='linkopen'){linkOpen=true;cases=await kvGet('cases')||cases;return renderVisit()}
+  if(a==='linkclose'){linkOpen=false;return renderVisit()}
+  if(a==='linkrefresh')return linkRefresh();
+  if(b.dataset.linkto)return linkTo(b.dataset.linkto);
   if(a==='manual'){const v=newVisit(null);await visitPut(v);cur=v;tab='head';return renderVisit()}
   if(a==='savecfg'){cfg.visitor=$('#cfgVisitor').value.trim();cfg.bridge=$('#cfgBridge').value.trim();cfg.key=$('#cfgKey').value.trim();cfg.penDiag=$('#cfgPenDiag').checked;await kvSet('cfg',cfg);toast('ההגדרות נשמרו');return home()}
   if(!cur)return;
