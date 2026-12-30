@@ -1,7 +1,7 @@
 /* Bruck · ביקור בנכס — offline-first visit app.
    Data lives in IndexedDB on the tablet; "סנכרון" sends it through the Google Apps Script bridge to the case folder in Drive. */
 'use strict';
-const VERSION='1.4.6';
+const VERSION='1.4.7';
 
 /* ---------------- form schema (from the paper visit form) ---------------- */
 const SECTIONS=[
@@ -226,7 +226,7 @@ function filledCount(s){if(!s.groups)return s.id==='photos'?cur.photos.length:0;
 /* ---------------- internal layout (חלוקה פנימית) ---------------- */
 const SPACES=['חדר מגורים','מטבח','פינת אוכל','יחידת הורים','חדר שינה','חצי חדר','ממ"ד','חדר רחצה','תא שירותים','מרפסת שמש','חדר ארונות','מרפסת שירות','מרפסת גג','מבואה','פינת משפחה','חדר כביסה','מרפסת','חצר','מחסן','חלל','חדר עבודה','גלריה','מעבר'];
 const PLURAL={'חדר שינה':'חדרי שינה','חדר רחצה':'חדרי רחצה','תא שירותים':'תאי שירותים','מרפסת שמש':'מרפסות שמש','מרפסת גג':'מרפסות גג','מרפסת':'מרפסות','מחסן':'מחסנים','חדר עבודה':'חדרי עבודה','חדר ארונות':'חדרי ארונות','מרפסת שירות':'מרפסות שירות','חלל':'חללים','ממ"ד':'ממ"דים','חצר':'חצרות','מעבר':'מעברים'};
-const FLOORS=['קומת מרתף','קומת קרקע','קומה א\'','קומה ב\'','קומה ג\'','קומת גלריה','קומת גג'];
+const FLOORS=['קומה תחתונה','קומה עליונה','קומת מרתף','קומת קרקע','קומה א\'','קומה ב\'','קומה ג\'','קומת גלריה','קומת גג'];
 let addTo=null; // {f, i} when choosing a sub-space ("כולל") for an item
 function lay(){if(!cur.layout)cur.layout=[{floor:'',items:[],mamadRoom:false}];return cur.layout}
 const vav=w=>'ו'+w;
@@ -334,7 +334,7 @@ function choosePage(pdf){return new Promise(async res=>{const pop=document.creat
     try{const p=await pdf.getPage(i);const vp=p.getViewport({scale:.25});const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;await p.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;const im=new Image();im.src=c.toDataURL();b.appendChild(im)}catch(_){}}})}
 
 function plansOf(v){if(!v.plans){v.plans=v.plan&&v.plan.base?[{id:'p0',label:'',base:v.plan.base,items:v.plan.items||[]}]:[];delete v.plan}return v.plans}
-const PLAN_FLOORS=['קומת מרתף','קומת קרקע','קומה א\'','קומה ב\'','קומה ג\'','קומת גלריה','קומת גג'];
+const PLAN_FLOORS=['קומה תחתונה','קומה עליונה','קומת מרתף','קומת קרקע','קומה א\'','קומה ב\'','קומה ג\'','קומת גלריה','קומת גג'];
 let planIdx=-1; // which plan the editor works on (-1 = adding a new one)
 /* plan editor: crop first, then annotate. Pen draws; fingers pan and zoom. */
 let PE=null;
